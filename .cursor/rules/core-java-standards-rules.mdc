@@ -1,0 +1,126 @@
+---
+description: Java 后端分层与协作规范（模块边界、配置、安全、Feign、构建）
+alwaysApply: true
+---
+
+### 标准分层包名及职责
+
+| 包名 | 职责 | 禁止 |
+|------|------|------|
+| `controller` | HTTP API 接入，参数校验，响应封装 | 写业务逻辑、直接操作数据库 |
+| `service` | 接口定义 | 直接操作 Mapper 返回的 Entity 给 Controller |
+| `service.impl` | 接口实现，业务逻辑，事务管理，事件发布 | 直接操作 Mapper 返回的 Entity 给 Controller |
+| `mapper` | 数据访问，MyBatis 接口 | 写业务逻辑，使用 MapStruct |
+| `model.entity` | 数据库实体类，与表一一对应 | 包含业务逻辑、放 DTO/VO/Form/Query |
+| `model.vo` | 视图对象，返回给前端的数据结构 | 包含业务逻辑、持久化注解 |
+| `model.form` | 表单对象，接收 POST/PUT 请求参数 | 包含业务逻辑、Entity 注解 |
+| `model.query` | 查询对象，接收 GET 请求查询参数 | 包含业务逻辑、继承 Entity |
+| `model.excel` | Excel 导入/导出模板对象 | 包含业务逻辑、直接返回前端 |
+| `converter` | Entity↔DTO↔VO 对象转换 | 写业务逻辑 |
+| `event` | 自定义 Spring 事件定义 | 包含业务逻辑 |
+| `listener` | 事件监听器（消息、ApplicationEvent 等） | 包含复杂业务逻辑（应调用 Service） |
+| `scheduling` | 定时任务（`@Scheduled`） | 包含复杂业务逻辑（应调用 Service） |
+| `config` | Spring 配置类（数据源、消息、线程池、缓存等） | 写业务逻辑 |
+| `util` | 工具类（纯静态方法） | 包含业务状态 |
+| `constants` | 常量类（系统常量、错误码、缓存 Key 等） | 包含方法实现 |
+| `enums` | 枚举类型（状态、类型、错误码） | 包含复杂逻辑 |
+| `validator` | 自定义校验器（业务规则校验） | 包含业务逻辑 |
+| `report` | 报表生成（Excel/PDF 导出） | 直接调用 Mapper（应调用 Service） |
+| `runner` | 应用启动后初始化任务 | 包含业务逻辑（应调用 Service） |
+
+### 跨层调用禁止
+
+- Controller 禁止直接调用 Mapper
+- Controller 禁止直接操作 Model（Entity）
+- Service 禁止直接返回 Model（Entity）给 Controller（必须用 Converter 转换为 DTO/VO）
+- Listener 禁止包含复杂业务逻辑（必须调用 Service）
+- Scheduling 禁止直接调用 Mapper（必须调用 Service）
+- 使用 **MapStruct** 生成 `converter` 进行 **`Entity` / `VO` / `Form` 互转**（新增、修改、查询返回均适用），避免在 Service 中手写大量 getter/setter。
+
+### 命名规范
+- 类名：PascalCase（如 `UserService`）
+- 方法/变量：camelCase（如 `getUserById`）
+- 常量：SCREAMING_SNAKE_CASE（如 `MAX_RETRY_COUNT`）
+- 包名：全小写，点分隔，根包与 **`@SpringBootApplication` 的 `scanBasePackages`**（或默认扫描包）一致
+
+### 主应用包结构（单模块内，禁止「功能名 × 分层」套娃）
+
+- **同一可执行业务模块**（如 `*-service`）内，代码挂在**应用根包**下，按上文**标准分层包名**组织（`controller`、`service`、`service.impl`、`mapper`、以及 `model.entity` / `model.vo` / `model.form` 等与项目/存量一致的 `model.*` 或 **`entity` 等与存量对齐的包**），根包须与 **`scanBasePackages`** 一致（例如 `cn.zhyinfo.enc`）。
+- **禁止**在「根包」与「分层包」之间再插入一层**按业务功能/菜单**命名的包，再在下面重复放 `controller`、`service`、`mapper` 等（反例：`cn.zhyinfo.enc.spaceequipment.controller`、`…enc.order.service`）。新能力用**类名**区分（如 `SpaceEquipmentModelNodeController`），不要新建中间功能包，以免 `@MapperScan`、组件扫描与检索路径分裂。
+- **MyBatis**：`@MapperScan` 指向**唯一的** Mapper 根包（如 `cn.zhyinfo.enc.mapper`）；新增表对应 Mapper 放入该包，**不要**为每个功能再建 `…feature.mapper` 子树（除非团队明确约定多数据源/多模块边界，与本条「单应用模块内」不冲突时再例外）。
+
+
+### 注释规范（与当前代码库一致）
+
+**通用**
+
+- 对外可见类型（类 / 接口 / 枚举）使用 **`/** … */` JavaDoc**，首句为中文业务说明；按需补充 **`@author`**、**`@since`**（日期时间格式与生成器或团队约定一致）。
+- 注释说明「做什么、关键业务规则、非显而易见的约束」；避免复述方法名或逐行翻译代码。
+- **Override**：若父类/接口已有完整说明，实现类方法可写 `{@inheritDoc}` 或简短补充差异点；**禁止**留空又不继承文档。
+
+**Controller**
+
+- **HTTP 路径前缀（后端）**：类级别 **`@RequestMapping`**（及同类映射）中**禁止**再手写**服务名 / 应用名**路径段（例如 `/zhyinfo-enc/…`）。服务注册到 **Nacos** 后，由**网关**按**服务名**将请求转发到实例上的 Controller；Controller 只映射**业务资源路径**（如 `/api/v1/{资源}`），避免出现**双前缀**（网关在路由里已解析服务名、Controller 再写一层）。
+- **经网关的前端请求路径（与本条后端约定配套）**：平台约定下**前端 HTTP 统一经网关**访问下游；网关依据 **Nacos 服务名**定位微服务。故在 **`src/api`** 等封装中须写出网关可见的完整路径前缀，一般形如 **`/{spring.application.name 或网关约定名}/api/v1/...`**（如 `/zhyinfo-enc/api/v1/...`），**不要**与后端 Controller 一样省略服务名（除非项目另有「直连实例」专用封装且文档明确）。
+- 类上：**`@Tag(name = "…")`**，与模块/资源中文名一致；类级 JavaDoc 与 `@Tag` 语义一致。
+- 每个对外 HTTP 方法：**`@Operation(summary = "…")`** 必填；路径/入参在 OpenAPI 中不清晰时补 **`@Parameter`**。
+- 方法级 JavaDoc：**一行标题** + **`@param`**（每个 `@RequestBody` / `@PathVariable` / `@RequestParam` 等）+ **`@return`**（说明 `Result` / `PageResult` 等业务含义，而非只写类型名）。
+
+**Service**
+
+- **`XxxService` 接口**：每个公开方法必须有 JavaDoc（`@param`、`@return`、必要时 `@throws` 或说明失败语义）。
+- **`XxxServiceImpl`**：对实现的公开方法保持与接口同级说明（可复制或 `{@inheritDoc}`）；**复杂私有方法**（算法、批处理、多步事务）必须注释意图与前置条件。
+- **Mapper**：接口方法建议简短说明 SQL 侧关注点（动态条件、分页、批量等），尤其是 XML 中不易一眼看出的行为。
+
+**Entity / VO / Form / Query（及同类入参、出参模型）**
+
+- **Entity**：类与**每个持久化字段**使用 JavaDoc 说明业务含义；取值类字段写明枚举/字典含义或示例（如 `0/1` 代表什么）。
+- **VO / Form / Query**：类上使用 **`@Schema(description = "…")`**；**每个字段**使用 **`@Schema(description = "…")`**。
+  - 走数据字典翻译的字段在描述中注明 **`字典项：xxx`**（与 `@Dict` / `@QueryDict` 的 `dictCode` 或项目约定一致）。
+  - 状态、标志位写明取值集合与含义，避免只写「状态」二字。
+
+**其他**
+
+- **Converter / 工具类**：公开转换方法或对外静态方法需说明输入输出约定、空值行为。
+- **定时任务、监听器、Runner**：类与入口方法需说明触发条件、幂等性与副作用范围。
+
+### 数据字典翻译（`common-web`）
+
+- 列表/详情中需要把**字典编码转成标签**（或组织名等平台约定翻译）时：在 **`model.vo`**（或对外返回、结构与 VO 等价的查询结果对象）的字段上声明 **`@Dict`**，**`dictCode`** 与数据字典配置一致；组织类等按项目约定使用 **`queryOrgName`** 等属性。
+- 上述 VO 经 **HTTP** 返回时（含 **`Result` / `PageResult` / `List`** 等包装内的 VO），在 **Controller** 的对应方法上增加 **`@QueryDict`**，保证响应序列化前完成字典填充；不要只标 VO 而漏标接口。
+- **Excel 导出**等在 **Service** 层输出带字典字段的模型时，在导出入口方法上使用 **`@QueryExcelDict`**（与导出模型上的 **`@Dict`** 配套），避免在业务代码里重复查字典、手写拼装。
+
+## 必须遵守
+
+1. **模块边界**
+   - **主应用 / 可执行模块**（常见命名如 `*-service`、`*-application`）：HTTP、定时任务、业务编排；默认可执行入口。
+   - **对外契约模块**（常见命名如 `*-feign`、`*-api`）：对外 Feign/HTTP 契约与共享 DTO；变更需考虑调用方兼容。
+   - **基础设施 / 连接层**（若单独拆模块，如 `*-core`）：协议、客户端、SPI、类加载等；**禁止依赖主应用模块**，避免循环依赖。
+
+2. **分层（主应用内）**  
+   业务在 `*ServiceImpl`；持久化在 `mapper` + `resources/mapper/*.xml`；Entity/VO 转换用 `converter`（MapStruct 等与项目一致）。  
+   对外 HTTP：统一 **`Result`**（或团队约定的统一响应体）；Controller 使用 **OpenAPI**（如 `@Tag`、`@Operation`），需要时对入参做 **`jakarta.validation`** 校验。
+
+3. **组件扫描**  
+   新增 Bean、Feign Client 等放在与 **`@SpringBootApplication`** 一致的根包及子包下（`scanBasePackages`、`@EnableFeignClients` 等与项目约定一致）。**包层级须遵守上文「主应用包结构」**：不在根包与分层包之间再按功能插一层；`@MapperScan` 使用统一 Mapper 根包。
+
+4. **配置**  
+   环境差异以**配置中心**（如 Nacos 及共享 yaml）为准；不在仓库提交生产密钥。  
+   注册发现、配置中心、`bootstrap` 与命名空间等按联调/环境约定维护。  
+   网关或安全组件的**免认证路径**、租户忽略表/URL 等放在**配置中心**（如 `security.whitelist-paths`、`tenant.ignore.*`），勿把环境 IP、账号口令写入仓库。
+
+5. **构建与依赖**  
+   使用 Lombok/MapStruct 后执行 `mvn compile` 确认生成实现类；勿删除根 POM 中对注解处理器的显式配置。  
+   **JDK 17+**（以父 POM 为准）；业务模块依赖版本由父 BOM 管理，避免在子模块硬编码与私服不一致的版本。  
+   本地 **`settings.xml`** 中 `<server><id>` 必须与 **`pom.xml`** 中仓库/发布的 `id` 一致，否则无法拉取或发布构件。
+
+6. **安全与权限（引入安全 Starter 或与平台统一鉴权时）**  
+   需要方法级权限时启用 **`@EnableMethodSecurity`**，敏感接口使用 **`@PreAuthorize("@ss.hasPerm('…')")`** 等，避免仅靠「已登录」暴露高权限能力（防垂直越权）。  
+   白名单与权限标识维护方式遵循配置中心 / 权限体系中的约定。
+
+7. **Feign**  
+   Feign Client **低耦合、独立**；**业务代码不要直接依赖 Feign 接口**，应在调用模块内定义本地接口并由 **`XxxFeignClientServiceImpl`**（或团队约定命名）封装调用：入参/成功/失败 **打清晰日志**，对外返回 **`Result`**（或统一响应体），失败按规范转换为业务异常。  
+   对外暴露的 Feign API 模型与兼容性变更应落在**独立的契约子模块**（如 `*-feign`、`*-api`），避免与实现模块耦合。
+
+8. **公共组件（已依赖的 common-\* 等）**  
+   操作审计、字典翻译、脱敏、数据权限等，若模块已引入对应 starter，遵循项目约定：如 **`@Log`**（操作日志）、**`@Dict` / `@QueryDict`**（细则见上文「数据字典翻译」）、**`@Sensitive`**、Mapper 上的 **`@UserDataPermission`**（及 `DataPermissionMapper` 等）— **勿在业务里重复造同类横切能力**。

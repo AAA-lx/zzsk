@@ -1,0 +1,13 @@
+/**
+ * 侧边栏主题 Sass 变量默认值。
+ * @pureadmin/theme 正常注入时会覆盖；插件未生效时保证 sidebar.scss 可编译。
+ */
+$subMenuActiveText: #fff !default;
+$menuBg: #001529 !default;
+$menuHover: #4091f7 !default;
+$subMenuBg: #0f0303 !default;
+$subMenuActiveBg: #4091f7 !default;
+$menuText: rgb(254 254 254 / 65%) !default;
+$sidebarLogo: #002140 !default;
+$menuTitleHover: #fff !default;
+$menuActiveBefore: #4091f7 !default;

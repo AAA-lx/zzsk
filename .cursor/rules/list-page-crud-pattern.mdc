@@ -1,0 +1,76 @@
+---
+description: 标准列表页（查询/重置/批量删/详情/编辑 ± 导出/导入）+ AddEditDialog，对齐 strategyConfig 与 menu/web
+globs: front/src/views/**/*.vue
+alwaysApply: false
+---
+
+# 列表页 + 新增·编辑·删除·详情 范本规则
+
+新建或改造「菜单级列表 CRUD」页面时，**结构与交互优先对齐**以下参考实现：
+
+- **`front/src/views/smartStrategy/strategyConfig/index.vue`**（列表与 `operation` 编排）
+- **`front/src/views/smartStrategy/strategyConfig/components/AddEditDialog.vue`**（弹窗表单与保存）
+- **`front/src/views/system/menu/web/index.vue`**（工具条 **导出** + **`UploadExcel` 导入** 与勾选、`operation('export')` 写法）
+
+全文命名、目录、`sc-table`/`scFuzzyMatchInput` 等与 **`vue-engineering-rules.mdc`** 一致的部分不再重复；本规则只约束**同一套范式**。
+
+## 目录与入口
+
+- 一菜单一目录：`views/<域>/<菜单目录>/`，根入口 **`index.vue`**。
+- 本页独占弹窗：**`components/AddEditDialog.vue`**（大驼峰）；仅本页子组件同级放 `components/`。
+
+## 中文注释（本范本）
+
+- 遵循 **`vue-engineering-rules.mdc`** 中 **「注释（中文）」**；针对本范式额外约定：**`index.vue`**、本菜单 **`components/`** 下弹窗与私有组件、以及配套的 **`src/api/<域>/<资源>.ts`**，在新建或自动生成时须有中文说明——**列表页**：筛选/`params`、`query`·`reload`·`refresh` 分工、侧栏或特殊布局意图；**弹窗**：`props`/`emit` 语义、`initData`、关闭清理（含 **`UploadFile`** 时 **`deleteUnusedImgs`**）；**API**：`PREFIX`、各导出方法与关键 **`interface` 字段**（见 **`originalVoucherAttachment.ts`** 一类写法）。
+
+## `index.vue`（列表页）必守结构
+
+1. **`defineOptions({ name: "..." })`**：`name` 全局唯一，与路由页一致。
+2. **布局**：`el-container` → `el-header`（筛选 + **查询 / 重置**）→ `el-main`（工具条 + **`sc-table`**）。
+3. **筛选区**：字段用 **`ref`** 对象（如 `params`）；模糊检索优先 **`scFuzzyMatchInput`**；**查询** 调表格 **`reload`**，**重置** 清空筛选对象后再 **`query`**。
+4. **`sc-table`**：`ref="tableRef"`，`:apiObj` 绑定列表接口，`:params` 绑定筛选；需批量删除时 **`@selection-change`** 收集选中行，`:hideMultiple="false"`。自动生成代码时不要传入 `page-size`、`page-sizes`，沿用 **`sc-table`** 在 **`front/src/components/scTable/table.js`**（及组件 props 默认值）里的分页配置；仅当产品明确要求与本页不同于全局默认值时，再在模板中显式覆盖。
+5. **表格刷新语义**：
+   - 全表按条件重来：`query` → `tableRef.value.reload(params.value)`。
+   - 仅刷新当前页：`updateList` → `tableRef.value.refresh()`（新增成功用 `reload` 或按产品；**编辑成功**用 `refresh` 与范本一致）。
+6. **工具条**：**新增**、**删除**（批量）；按需增加 **导出** 按钮、**导入**（见下「导出 / 导入」）；行内 **详情 / 编辑**（及业务需要的开关等）放在操作列。
+7. **`operation(key, selectRow?)` 约定**（可用别的函数名，但分支语义保持一致）：
+   - **`add`**：设 `type`、`title`（如「新增」），可清空 `row`，打开弹窗。
+   - **`edit`**：先 **`getXxxById(selectRow.id)`** 赋给 `row`，`title` 如「修改」，打开弹窗。
+   - **`detail`**：同编辑拉详情，`title` 如「详情」，打开弹窗；弹窗内只读由子组件根据 `type === 'detail'` 控制。
+   - **`delete`**：若未选中行，**`ElNotification.warning`**；否则 **`ElMessageBox.confirm`**，确认后调删除接口（ids 拼接等与后端约定一致），成功 **`ElNotification.success`** + **`query()`**。
+   - **`export`**（可选，与范本一致）：依赖 **`@selection-change`** 已维护的选中列表；**无选中**时 **`ElNotification.error`（或 `warning`）** 提示；**`ElMessageBox.confirm`** 后调用 **`src/api`** 里已封装的导出方法（如 **`exportMenu`**，内部多为 **`exportFile(http.exportFile(...))`**）；成功 **`ElNotification.success`**。入参形态（id 数组、`join(',')` 等）**以该资源 `api/*.ts` 与后端为准**。
+8. **弹窗绑定**：`v-model` 控制显隐；传 **`title`、`:type`、`:detail`（当前行/详情数据）**；**`@addSuccess="query"`**、**`@editSuccess="updateList"`**（与范本一致即可调整命名）。
+
+## 导出 / 导入（范本：`system/menu/web/index.vue`）
+
+- **参照**：**`front/src/views/system/menu/web/index.vue`**（工具条按钮 + `operation('export')` + **`UploadExcel`**）。
+- **导出**：与批量操作一样先维护勾选数据；菜单范本为 **`ElMessageBox`** → **`exportMenu(ids)`**（具体见 **`@/api/system/menu`** 的 **`exportMenu`**）。其它业务在 **`src/api/<域>/<资源>.ts`** 中专案封装，页面只调封装函数，不写裸 `window.open`。
+- **导入**：使用 **`UploadExcel`**（**`@/components/Upload/excel/index.vue`**），与 **`vue-engineering-rules.mdc`** 一致；**不要**为本需求新写裸 **`el-upload`**。
+  - **`prefix`**：网关可见的**接口前缀**（须含**服务名**，如 **`/zhyinfo-system/api/v1/menus`**），与后端 Controller 资源路径对齐。
+  - **`path`**：导入端点的**尾段**，在组件内与 `prefix` 拼接再经 `baseUrlApi` 作为上传 `action`（菜单范本为 **`path="import"`**）。
+  - **`@success`**：回调里执行 **`query()`**（或 **`tableRef.reload`**）刷新列表；可选 **`buttonText`** 改按钮文案。
+
+## `AddEditDialog.vue`（弹窗）必守结构
+
+1. **不写 `defineOptions`**：本类仅菜单页私有的弹窗/表单子组件，**不需要**也不建议加 `defineOptions({ name: "..." })`；与 keep-alive、路由相关的全局唯一 `name` 只要求写在**入口 `index.vue`**（见上节）。
+2. **Props**：`modelValue`（Boolean）、`title`、`type`（`'add' | 'edit' | 'detail'` 或等价字符串）、`detail`（实体类型，来自 `PropType<Entity>`）。
+3. **显隐**：`emit('update:modelValue', false)` 关闭；打开时 **`watch(modelValue)`** 为真则 **`initData()`**（`immediate: true`）。
+4. **`initData`**：`add` 用默认空表单；`edit`/`detail` 用 **`cloneDeep(props.detail)`** 填表，必要时做展示用字段转换（如范本中 `weekDays` → `_weekDays`）。
+5. **只读**：**`changeDisabled = computed(() => props.type === 'detail')`**，表单控件 `:disabled="changeDisabled"`；行内删除、动态「添加一行」等编辑动作 **`v-show="!changeDisabled"`**。
+6. **校验**：`el-form` + `rules`；复杂结构用 **自定义 validator**（见范本中 `details`）。
+7. **保存**：**`type !== 'detail'`** 时显示确定按钮；`save` 内 **`formRef.validate`**，通过则提交；**`loading`** 防重复提交；成功 **`ElNotification.success`**，按类型 **`emit('addSuccess')` / `emit('editSuccess')`**，并 **`emit('update:modelValue', false)`**。
+8. **关闭时清理**：弹窗关闭的**每一条路径**（取消、右上角关闭、保存成功后关闭、`emit('update:modelValue', false)` 等）须避免残留交互状态：**`el-form`** 调用 **`formRef.value?.clearValidate()`** 清除校验红字。若表单内使用了 **`UploadFile`**（**`@/components/Upload/file/index.vue`**），还须 **`uploadRef.value?.deleteUnusedImgs()`**（组件 **`defineExpose`** 暴露，清理本次打开后未随保存提交的临时上传，避免孤立文件）。**推荐**：关闭入口 **`function onClosed() { formRef.value?.clearValidate(); uploadRef.value?.deleteUnusedImgs(); emit('update:modelValue', false) }`**（无上传组件时可省略 **`deleteUnusedImgs`** 一行）；取消/关闭按钮绑定该函数（示例：**`voucherAttachmentManagement/components/OriginalVoucherAttachmentDialog.vue`**）。不经 **`onClosed`** 的关闭仍须在 **`watch(modelValue)`** 为 **`false`** 时 **`await nextTick()`** 后补齐 **`clearValidate` / `deleteUnusedImgs`**，或在 **`el-dialog` / `sc-dialog` 的 `@closed`** 中统一处理，保证全覆盖。**`@closed`**（或等价钩子）中按需重置 **`form`**、复位 **`loading`**。
+
+## API 与类型
+
+- 列表、删除、按 id 查详情、新增、更新、**导出**：**集中在 `src/api/<域>/<资源>.ts`**，页面只 import 调用；路径含网关服务名前缀等见工程规则。导出实现与菜单范本一致时，在 `api` 内用 **`exportFile(http.exportFile(...))`**（或项目既有封装），**不在 `index.vue` 里拼下载地址**。
+- 列表项、表单实体：**与后端 VO/表单字段对齐**，在 `api` 或独立类型文件中用 **`interface`/类型** 声明，避免散装 `any`。
+
+## 与本范本的差异（需备注时）
+
+- 无批量删除：可去掉勾选列并省略 `multipleSelection` / 工具条删除；行内删除另议。
+- 弹层组件：范本使用 **`el-dialog`**；若统一改用 **`sc-dialog`**，保持 props/emit 与上文语义一致即可。
+
+## 交付质量
+
+- 避免把 **`console.log`** 留在提交的详情/调试分支；取消删除可走 **`.catch(() => {})`**，无需刷屏日志。

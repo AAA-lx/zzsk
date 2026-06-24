@@ -1,0 +1,100 @@
+---
+description: "Controller 层：路由、OpenAPI、校验、统一响应、与 common-web 横切注解配合"
+alwaysApply: true
+---
+
+## Controller 层规范
+
+### 职责边界
+
+- **只做**：解析入参（含基础校验）→ 调用 **Service** → 返回 **`Result` / `PageResult`**（类型来自 **`cn.zhyinfo.common.result`**，见「统一响应与文档」）；文件导入导出时组装 **`MultipartFile` / `HttpServletResponse`** 后也委托 Service。
+- **不做**：业务规则、事务、直接访问 **Mapper**、在 Controller 内拼装复杂查询条件或拼 SQL。
+- **异常**：优先交给**全局异常处理**；避免在 Controller 里 `try-catch` 后吞掉异常并返回「假成功」。
+- **依赖注入**：**优先只注入 `XxxService`**。与协议、连接、网关等紧耦合的能力应经 **Service** 编排暴露给 Web 层，避免 Controller 直接依赖底层 **`Manage` / Client** 实现（除非团队明确允许的极少数场景）。
+
+### 类级别约定
+
+- **`@RestController`** + **`@RequestMapping`**：版本与资源路径按项目统一约定（常见 **`/api/v1/...`**）；**同一模块内 URL 风格保持一致**（驼峰或 kebab 与存量对齐）。
+- **`@RequiredArgsConstructor`** 构造器注入；**`@Tag(name = "…")`** 用于 SpringDoc（可与菜单/模块编号一致）。
+- 需要记操作日志时，在类上使用项目提供的 **`@Log`**（以依赖的 Starter 为准）。
+- 启用了方法级安全时，对**新增/修改/删除**等敏感接口按需加 **`@PreAuthorize("@ss.hasPerm('…')")`** 等，权限串与权限体系、配置中心一致。
+
+### HTTP 与路由（常见习惯）
+
+- **分页列表**：常见 **`@PostMapping("/page")`** + **`@RequestBody XxxPageQuery`**（复杂筛选、与前端约定）；返回 **`PageResult<XxxVO>`**。
+- **非分页列表**：**`@PostMapping("/list")`** 或 **`@GetMapping`** + 少量 **`@RequestParam`**，视参数复杂度而定。
+- **写操作**：**新增** **`@PostMapping`（如 `/add` 或资源根路径）**；**更新** **`@PutMapping`（如 `/{id}/update` 或 `/{id}`）**；**删除** **`@DeleteMapping`（如 `/{id}` 或 `/{ids}`）**。与**同模块已有接口**保持一致。
+- **查询详情**：**`GET` / `POST`** 均可；路径常见 **`/{id}`、`/{id}/form`、`/{id}/detail`** 等，新建时对齐同模块命名。
+- 不强制「纯 REST 复数资源名」；以**模块内一致性**优先。
+
+### 入参与模型
+
+- **写请求体**：使用 **`model.form`**（或项目 DTO），配合 **`@Valid`**（`jakarta.validation`）。
+- **分页/复杂查询体**：使用 **`model.query`**（如 `*PageQuery`）；Query 内若使用了 **`jakarta.validation`** 约束，则 **`@RequestBody` 须配合 `@Valid`**；无约束则可省略。
+- **路径/简单查询**：**`@PathVariable`**、**`@RequestParam`**；OpenAPI 不清晰时加 **`@Parameter(description = "…")`**。
+- **GET 且多查询参数**：可使用 **`@ParameterObject`**（SpringDoc），与同项目其它接口一致。
+- **禁止**用 **`model.entity`** 直接接前端入参。
+- **出参**：列表/详情使用 **`model.vo`**（或 **`cn.zhyinfo.common.result`** 下 **`Result`/`PageResult` 包装的 VO**），不在 Controller 直接返回 Entity。
+
+### 统一响应与文档
+
+- 非分页：**`Result<T>`**；分页：**`PageResult<T>`**；二者均使用 **`cn.zhyinfo.common.result`** 包（`import cn.zhyinfo.common.result.Result;`、`import cn.zhyinfo.common.result.PageResult;`）。布尔与无体响应使用团队约定的 **`Result.success()`**、**`Result.judge(…)`** 等写法。
+- 每个对外方法必须 **`@Operation(summary = "…")`**；类上 **`@Tag`** 与模块中文名一致。
+- 方法级 **`/** … */` JavaDoc**：标题 + **`@param`** + **`@return`**（见 `core-java-standards.mdc`）。
+- **字典翻译**：VO 字段使用 **`@Dict`** 的接口，在 Controller 方法上加 **`@QueryDict`**（含 **`PageResult`/`Result` 内嵌 VO**）。Excel 导出在 Service 使用 **`@QueryExcelDict`**。
+- **防重复提交**：按需使用 **`@PreventDuplicateResubmit`**（与同模块风格一致）。
+
+### 文件导入导出
+
+- **导入**：**`MultipartFile`** 入参，**`@Operation`** 标明用途；解析与校验在 **Service**（常与 EasyExcel **`Listener`** 配合）。
+- **导出**：**`HttpServletResponse`** 设置文件名编码等，数据由 **Service** 提供；工具类名以项目为准。
+
+### 示例（示意，命名以实际模块为准）
+
+```java
+import cn.zhyinfo.common.result.PageResult;
+import cn.zhyinfo.common.result.Result;
+
+@Tag(name = "订单接口")
+@RestController
+@RequestMapping("/api/v1/order")
+@RequiredArgsConstructor
+@Log
+public class OrderController {
+
+    private final OrderService orderService;
+
+    /**
+     * 分页查询
+     *
+     * @param queryParams 筛选条件
+     * @return 分页结果
+     */
+    @Operation(summary = "分页列表")
+    @PostMapping("/page")
+    @QueryDict
+    public PageResult<OrderVO> pageOrder(@RequestBody OrderPageQuery queryParams) {
+        return orderService.pageOrder(queryParams);
+    }
+
+    @Operation(summary = "新增")
+    @PostMapping("/add")
+    @PreventDuplicateResubmit
+    @PreAuthorize("@ss.hasPerm('order:add')")
+    public Result<Void> addOrder(@Valid @RequestBody OrderForm formData) {
+        return orderService.addOrder(formData);
+    }
+
+    /**
+     * 详情；返回 Form 且无字典翻译时可不加 @QueryDict
+     */
+    @Operation(summary = "详情")
+    @GetMapping("/{id}/info")
+    public Result<OrderForm> getOrderForm(
+            @Parameter(description = "主键ID") @PathVariable Long id) {
+        return orderService.getOrderForm(id);
+    }
+}
+```
+
+（**`@PreAuthorize`** 仅在已接入方法级安全时使用，权限表达式与平台一致。）

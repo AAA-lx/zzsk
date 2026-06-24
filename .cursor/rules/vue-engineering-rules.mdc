@@ -1,0 +1,84 @@
+---
+description: Vue3+Vite 工程目录、接口约定与通用 UI 封装偏好（环境以 VITE_API_BASEURL 为准）
+alwaysApply: true
+---
+
+# 前端工程约定
+
+## 技术栈与包管理
+
+- **栈**：Vue 3 + TypeScript、Vite 4、Pinia、Vue Router 4、Axios（`@/utils/http`）、SCSS + Tailwind、Element Plus / Vant、ECharts；地图侧 Leaflet、Cesium、EarthSDK 等按需引入。
+- **依赖**：**只用 pnpm** 安装（勿用 npm/yarn）；脚本见 `package.json`（如 `pnpm dev`、`pnpm build`、`pnpm typecheck`、`pnpm lint`）。
+- **版本策略（团队约定）**：**禁止**在常规迭代中**升级**已有依赖（含直接改 `package.json` 版本号、`pnpm update` / 放宽 semver 后导致 lockfile 大面积变更等），以免与团队锁文件基线冲突、难以排查回归。**仅允许新增依赖**（新业务确需的新包）；确须升级须走**单独评审/专项 PR**，不作为默认操作。
+
+## 路径与配置
+
+- **别名**：`@/` → `src/`，`@build/` → `build/`；`cesium` 指向预构建配置中的包路径。
+- **环境**：`.env*`、`.env.development`、`.env.production` 等中的 **`VITE_*`** 会在客户端暴露。**接口基址与代理目标以 `VITE_API_BASEURL` 为准**（生产可参考 `.env.production`，开发通常为后端完整 URL）；本地如何将浏览器请求转发到该目标，以 **`vite.config.ts` 的 `server.proxy`**（及项目内 `baseUrlApi` / HTTP 封装）为准——**不在本规范中写死某个路径前缀**，改环境变量或代理时需同步检查 `src/api` 与 HTTP 层是否一致。
+
+### 网关、Nacos 与 `src/api` 路径
+
+- **调用链约定**：浏览器侧业务请求**统一经 API 网关**（基址由 **`VITE_API_BASEURL`** / 开发代理指向网关，而非直连各微服务端口）。
+- **路由方式**：网关根据 **Nacos 注册的服务名**将请求转发到对应微服务实例。
+- **`src/api` 路径写法**：访问本仓库对应的微服务（如 **`zhyinfo-enc`**）时，**必须在 URL 路径中包含服务名前缀**，形如 **`/zhyinfo-enc/api/v1/...`**，与网关注册/路由规则一致；**不要**默认写成仅 `/api/v1/...` 却期望网关仍能路由（除非项目明确另有「服务名由代理统一注入」等机制并在该接口处文档化）。
+- **与后端 Controller 对齐**：微服务内 Controller 的 **`@RequestMapping` 只写资源段**（如 `/api/v1/{资源}`），**不含**服务名；对外完整路径 = **网关侧「`/` + 服务名 + 后端映射」**。
+
+## `src/` 职责（增改代码时对号入座）
+
+- **`api/`**：按业务分子目录；**新增/注册接口必须落在 `src/api/` 下与业务域一致的子目录中**（如 `api/map/`、`api/system/`），与页面所属模块对应，勿堆在错误域或随意新建无业务含义的路径；统一使用项目封装的 **`baseUrlApi(...)`**（其实际前缀与 **`VITE_API_BASEURL`** / 部署约定一致）；用 **`http`**（`@/utils/http`），入参/出参尽量 `interface`。**经网关访问下游微服务时，路径须含 Nacos 服务名前缀**，细则见上文 **「网关、Nacos 与 `src/api` 路径」**。
+- **`views/`**：按业务域分目录；**每个菜单（路由页）单独一层目录**，入口 **`index.vue`**，私有子组件放同级 **`components/`**，详见下 **「菜单 / 页面目录」**；跨模块复用抽到 `src/components/`。
+- **`router/modules/*.ts`**：业务路由由 **`import.meta.glob` 自动汇总**，**勿在 `index.ts` 逐个 import**；**`remaining.ts`** 单独处理登录/错误页等非菜单路由。
+- 其它：`store/`（Pinia）、`components/`（跨模块）、`utils/`、`config/`、`layout/`、`style/` 等保持现有分工。
+
+## 命名约定
+
+- **文件夹 / 目录**（`api`、`views`、各模块子目录等）：**小驼峰** `camelCase`（如 `problemManage`、`waterQualityCheck`）。
+- **Vue 组件**：**大驼峰** `PascalCase`（`.vue` 文件名、组件 `name` / `defineOptions`）；模板里写成 `<sc-table>`、`<LedgerDialog>` 等形式均可，由 Vue 映射到同一组件。
+
+## 菜单 / 页面目录（views）
+
+- **一菜单一目录**：对应菜单独占一层文件夹（目录名小驼峰，与业务一致），根级必须有 **`index.vue`** 作为页面入口。参考：`src/views/system/dictionary`（`index.vue` + `components/*.vue`）。
+- **`index.vue` 组件名**：必须使用 **`defineOptions({ name: "..." })`**，且 **`name` 在全局唯一**（避免与 keep-alive、devtools、其它页面冲突）。
+- **本菜单私有组件**：只在本页使用的组件放在 **`当前菜单目录/components/`**；文件名为 **大驼峰** `PascalCase`（如 `AddEditDialog.vue`）。勿把仅本页使用的碎片组件散放在 `views` 其它路径。
+- **跨页复用**：抽到 `src/components/`（或更清晰的上层共享目录），不要放到其它菜单的 `components/` 里。
+
+## UI 组件偏好
+
+- **表格**：优先使用 **`sc-table`**（项目封装表，见 `src/components/scTable`），**不要**默认新建 **`el-table`**；仅在存量页面已是 `el-table`、或 `sc-table` 无法满足的极少数场景再例外。
+- **卡片式列表**：优先使用 **`CardList`**（`@/components/CardList/index.vue`），通过默认插槽渲染卡片项；不要默认整页手搓 **`el-row` / `el-col` + 分页**；与封装能力明显不符时再例外。
+- **经纬度选择 / 选点**：优先使用 **`PickLocation`**（`@/components/PickLocation/index.vue`，含地图选点弹层）；不要默认仅用手输两个 **`el-input`** 而不接统一选点流程；与业务表单约束冲突时再例外。
+- **下拉选择**：优先使用 **`sc-select`**，**不要**默认新建 **`el-select`**；同上，有明确理由再退回 Element 原组件。
+- **模糊查询 / 远程联想**：优先使用 **`SCFuzzyMatchInput`** / **`sc-fuzzy-match-input`**（`@/components/scFuzzyMatchInput/index.vue`），**不要**默认新建裸的 **`el-autocomplete`** 自拼检索；有明确理由再例外。
+- **对话框**：优先使用 **`sc-dialog`** / **`scDialog`**（`src/components/scDialog`），**不要**默认新建 **`el-dialog`**；同上，存量或能力不满足时再例外。
+- **图片选择 / 上传**：优先使用 **`UploadImg`**（`@/components/Upload/img/index.vue`），不要默认用裸的 **`el-upload`** 或其它自建图片选择器；有特殊交互需求再评估例外。
+- **文件选择 / 上传**：优先使用 **`UploadFile`**（`@/components/Upload/file/index.vue`），不要默认用裸的 **`el-upload`** 或其它自建文件选择器；有特殊交互需求再评估例外。
+- **Excel 导入**：优先使用 **`UploadExcel`**（`@/components/Upload/excel/index.vue`），不要默认自拼导入请求或绕过项目封装；接口前缀/路径按业务通过组件 props 配置。
+
+## 后端与接口注册
+
+- **本仓库不修改后端**；对接口路径或契约不确定时，到对应后端仓库用路径搜索确认。
+- 注册或对齐以下前缀时，在用户环境对应后端项目中查找（不在本前端仓库改后端）：
+  - `zhyinfo-gis`：`/zhyinfo-gis/api/v1/...`（例：`drainageNetworkOneMap/pointCounts`）
+  - `zhyinfo-operation-manager`：`/zhyinfo-operation-manager/api/v1/...`（例：`taskInfo/app/taskCount`）
+  - `zhyinfo-iot-standalone`：`/zhyinfo-iot-standalone-v2/api/v1/...`（例：`bsVarInfo/single/pointPageWithVars`）
+- **大整型（`Long`）与 JSON 精度**：JS 的 `number` 无法安全表示超过 `2^53-1` 的整数，强行转成数字会**精度丢失**。虽然 OpenAPI/后端契约里字段类型常为 **`Long`**，**请求体里可直接传字符串形式的整型**（`string`），**不必**在前端为「对齐 Long」而做额外转换；后端会按约定将 **JSON 字符串反序列化为 `Long`**。表单、查询参数、接口入参组装时优先用字符串承载大 ID，避免 `Number(id)` 等写法。
+
+## 注释（中文）
+
+- **自动生成 / 新增业务代码**（`front/src` 下 **`api/`、`views/`、`store/`、`utils/`** 及业务相关 **`components/`** 等）：须有可读的中文说明，并与同目录存量风格一致。
+- **`src/api`**：文件顶或 **`PREFIX`** 说明模块用途；导出请求函数用 **`/** … */`** 写清用途；关键 **`interface`/类型字段** 简要中文注明业务含义（路径、格式、与后端约定）。
+- **Vue / TS**：复杂流程、非显而易见的 **`watch`/`computed`/分支** 用中文 **`//` 或块注释** 说明意图；避免只对变量名作复述。
+- **粒度**：不必为每一行样板代码写注释；类型已自解释且无歧义的字段可省略。
+
+## 编码与提交（与仓库工具链一致）
+
+- **格式**：UTF-8、2 空格、LF、去行尾空格、文件末换行（`.editorconfig`）。
+- **Lint**：遵循 `.eslintrc.js` / Prettier、`stylelint.config.js`；Vue SFC 注意自闭合标签等；新增代码少用 `any`。
+- **提交**：Conventional Commits（类型见 `commitlint.config.js`）。
+
+## AI 改代码时的约束
+
+- **范围**：只改任务需要的文件；勿顺带大重构或改无关文档（除非用户明确要求）。
+- **风格**：命名见上（目录小驼峰、组件大驼峰）；**新增或拆分菜单页时遵守「菜单 / 页面目录」**；import、抽象层级与周边文件一致；大体积地图/三维资源按需加载，避免全局无条件引入。
+- **依赖**：**勿升级**现有 `package.json` / `pnpm-lock.yaml` 中的依赖版本；缺能力时**仅可新增**依赖，并与团队约定一致。
+- **中文注释**：生成或增补 **`front/src`** 业务代码时遵守上文 **「注释（中文）」**。

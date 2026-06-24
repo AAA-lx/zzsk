@@ -1,0 +1,12 @@
+[submodule "front/src/views/businessOrganization"]
+	path = front/src/views/businessOrganization
+	url = http://36.137.121.52:8929/zhyinfo/zhyinfo-organization-sub.git
+[submodule "front/src/views/system"]
+	path = front/src/views/system
+	url = http://36.137.121.52:8929/zhyinfo/zhyinfo-system-sub.git
+[submodule "front/src/views/workFlow"]
+	path = front/src/views/workFlow
+	url = http://36.137.121.52:8929/zhyinfo/zhyinfo-workflow-sub.git
+[submodule "front/src/api-sub"]
+	path = front/src/api-sub
+	url = http://36.137.121.52:8929/zhyinfo/zhyinfo-api-sub.git

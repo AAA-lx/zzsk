@@ -1,0 +1,59 @@
+---
+description: "并发与性能：线程池、异步、线程安全、缓存、可观测"
+globs:
+  - "**/config/**/*Thread*.java"
+  - "**/config/**/*Pool*.java"
+  - "**/listener/**/*.java"
+  - "**/service/impl/**/*.java"
+alwaysApply: true
+---
+
+## 并发与性能规范
+
+### 与其它规则的分工
+
+- **SQL、N+1、分页、批量查库**：`database-sql-rules.mdc`
+- **Service 事务、批量编排、JdbcTemplate 例外**：`service-layer-rules.mdc`
+- **HTTP 超时与接口 SLA**：`controller-layer-rules.mdc` 或团队基线
+
+本节只写 **并发模型、线程池、缓存与热点路径**，避免与上述文件重复。
+
+---
+
+### 线程池与异步
+
+- **禁止**业务代码 **`new Thread()`** 常驻跑任务。
+- **长期运行的异步**优先使用 **Spring 托管的 `ThreadPoolTaskExecutor`（或等价 Bean）**：在配置类中集中声明 **核心/最大线程数、队列容量、线程名前缀、拒绝策略**，并通过 **配置文件** 调参；**禁止**在业务类里为同类任务再造一套硬编码线程池。
+- 典型做法：定义 **`@Primary`** 的通用异步池 + 按域划分的命名 Bean（如 **IO 池、批处理池**），在业务中 **`@Qualifier`** 注入后提交任务。
+- **`CompletableFuture.runAsync(Runnable)`** 不带 **`Executor`** 时默认使用 **公共 ForkJoinPool**，易与 JVM 其它任务争抢，且常**丢失请求上下文**；**禁止**用无参 `runAsync` 承载重业务逻辑。应 **`runAsync(..., executor)`** 或 **`executor.execute(...)`**，使用明确注入的线程池。
+- 若使用 **`@Async`**，必须为 **Executor 指定 Bean 名**，避免与框架默认行为耦合不清。
+- **`Executors.newFixedThreadPool` / `newCachedThreadPool` 等**仅允许 **短生命周期、一次性**场景（例如启动阶段批量初始化），且须 **`shutdown()`** / 等待结束；**禁止**作为应用级默认业务池。
+- **定时任务**使用 **`@Scheduled`**（Spring 管理）或托管的 **`ScheduledExecutorService`**，**禁止 `java.util.Timer`**。
+
+### 非阻塞与 IO 线程模型
+
+- 若使用 **反应式、事件驱动、消息中间件客户端**等框架，须遵守其线程模型：**禁止在「规定不可阻塞」的线程**上执行 **同步 JDBC、阻塞 IO、`Thread.sleep`、大计算**；重活放到 **工作线程池** 或 **专用 Worker**。
+- 新增监听、回调、编解码逻辑时，与项目**已有线程池/执行器**分工对齐，避免同一链路重复起多套**无界异步**。
+
+### 线程安全
+
+- 多线程可见的 **Map / Set / Queue**：使用 **`ConcurrentHashMap`**、**`ConcurrentHashMap.newKeySet()`**、**`ConcurrentLinkedQueue`** 等；**禁止**多线程写 **`HashMap` / `ArrayList`**。
+- 简单标志与计数：**`AtomicInteger` / `AtomicLong` / `LongAdder`**（高竞争累加优先 **`LongAdder`**）；**`volatile`** 仅适用于**单次读写可见性**，复合状态仍需同步或 **`AtomicReference`**。
+- **锁**：优先 **小粒度** 的 **`synchronized`** 或 **`ReentrantLock`**，避免在持锁区间调用 **慢 IO** 或 **未知回调**。多把锁时约定 **统一加锁顺序**，降低死锁概率。
+- **集群多实例**：单机锁无法保护分布式资源；跨节点互斥使用 **Redis / Redisson 等分布式锁**，并设**过期、续期/看门狗**策略，避免死锁与误删他人锁。
+
+### 缓存（本地 / 分布式）
+
+- 引入或调整缓存前明确：**键规范、TTL、一致性策略**（旁路、先更库再删缓存等），在注释或 PR 中写清**可接受的短暂不一致**范围。
+- 防范 **穿透**（空值或短期占位缓存）、**击穿**（热点互斥或逻辑过期）、**雪崩**（TTL 加抖动、限流）；**禁止**对超大结果集、无淘汰策略的**无界**本地缓存。
+
+### 业务层性能要点
+
+- **禁止**在循环中 **逐条远程调用 / 数据库访问**；改为 **批量、JOIN、IN 查询**（详见 `database-sql-rules.mdc`）。
+- **大列表/导出**：避免一次性加载无上限数据；采用 **分页、流式、异步任务** 等与产品约定一致的方式。
+- 循环内 **字符串拼接**使用 **`StringBuilder`**；避免在热点路径创建**不必要的大对象**或重复 **反射 / 序列化**。
+
+### 可观测与降级
+
+- 线程池 **队列积压、拒绝策略** 触发时应有 **可定位的日志或指标**；监控任务按需开启，避免刷屏。
+- 对外部依赖的关键路径考虑 **超时**；在熔断/降级能力可用时按平台规范使用，避免拖垮线程池。

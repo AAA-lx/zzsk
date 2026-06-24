@@ -1,0 +1,78 @@
+---
+description: "Service 层：MyBatis-Plus、事务、Converter、统一结果、字典（sys_dic）、与 Mapper/横切注解配合"
+globs: ["**/service/**/*.java"]
+alwaysApply: true
+---
+
+## Service 层规范
+
+### 结构与命名
+
+- **`XxxService`**：接口定义对外业务能力；是否继承 **`IService<Entity>`**（MyBatis-Plus）按实体是否需要通用 CRUD 决定；方法须有 JavaDoc（见 `core-java-standards.mdc`）。
+- **`XxxServiceImpl`**：放在 **`service.impl`**，**`@Service`**，实现接口并 **`extends ServiceImpl<XxxMapper, XxxEntity>`**（若使用 MP 的 `ServiceImpl`）。
+- 依赖注入：**优先 `@RequiredArgsConstructor` + `private final`**；**`@Resource` 字段注入** 新类尽量不再新增。避免在业务方法里 **`ApplicationContext.getBean`** 或**静态方式从容器拉 Bean**（不利于测试、易掩循环依赖）；应改为构造器注入。
+
+### 职责与数据访问
+
+- **业务编排、事务边界、领域校验**在 Service；**SQL 细节**在 **Mapper + XML**（或 Mapper 注解），通过 **`getBaseMapper()`** / 注入的 **Mapper** 访问数据库。
+- **`Entity`、`VO`、`Form` 互转**（包含新增组装实体、更新回填字段、查询组装 VO）一律使用 **MapStruct** 生成的 **`converter`**；**禁止**在 Service 实现里手写逐字段 `getter`/`setter` 拼装。**Entity** 仅在持久化链路使用，不得作为 Controller 的直接出入参类型。
+- **不要**在 Service 中重复实现与 **`@Dict` / `@QueryDict`** 等价的字典查询逻辑；HTTP 出口由 Controller 处理，**Excel 导出**在 Service 导出入口上使用 **`@QueryExcelDict`**（与导出模型上的 **`@Dict`** 配套）。
+
+### 业务字典（`sys_dic_type` / `sys_dic`）
+
+- **存库字段若要表达字典项**：业务表里只存 **`value`（字典项值）** 字符串（或与库表字段类型一致），**不要**为此再建 **Java `enum`** 作为“字典定义源”；枚举仅适用于代码内封闭、与 `sys_dic` 无关的状态机，避免与数据字典双轨维护。
+- **新建能力涉及字典时**：在交付的 DDL/迁移说明中，同时给出（或由研发本地执行）向 **`sys_dic_type`、`sys_dic`** 的 **INSERT** 种子数据；**插入顺序：先 `sys_dic_type`，再 `sys_dic`**。**`sys_dic_type.code`** 与 **`sys_dic.type_code`** 对齐（通常 `type_code` = 类型的 `code`）。若类型 **`code` 已存在**（唯一索引），勿重复插入类型行，应复用已有 `code` 或改用新编码。
+- **字典项 `value`**：优先使用 **可读、稳定** 的业务编码（如 `SPACE`、`EQUIPMENT`、`NORMAL`、`DISABLED`），**避免**一组条目全是 `1`、`2`、`3`、`4` 这类无语义数字串（除非平台强制且文档约定）；`name` 为中文展示名，`sort` 控制排序。
+- **列表 / 分页查询需展示字典文案**：在返回前端的 **VO**（或参与组装的查询行 DTO）对应字段上使用平台 **`@Dict`**（如按类型的 **`dictCode` = `sys_dic_type.code`**），由框架做翻译；**Service 内不要手写按 type 查字典再拼装**。导出场景配合 **`@QueryExcelDict`**（见上条）。
+- **审计与租户**：INSERT 时 **`create_by` / `update_by` / `tenant_id`** 等与团队约定一致；**`deleted`** 置 `0`。**注意**：`sys_dic` 与 `sys_dic_type` 的 **`status` 取值含义以各自表注释为准**（两表可能约定不一致，勿混用）。
+- **示例种子 SQL（占位，执行前请改 `code`/文案/`id`/`tenant_id`）**：
+
+```sql
+-- 1) 字典类型（code 与下方 sys_dic.type_code 一致；sys_dic_type.status 含义见库表注释）
+INSERT INTO sys_dict_type (`name`, `code`, `status`, `remark`, `create_time`, `update_time`, `create_by`, `update_by`, `deleted`, `group_code`, `tenant_id`)
+VALUES ('空间设备模型节点类型', 'enc_space_equipment_node_kind', 0, '示例种子，可按业务改名', NOW(), NOW(), 0, 0, 0, NULL, 0);
+
+-- 2) 字典项（sys_dic.status / defaulted 含义见库表注释；id 若库要求非 0 请改为雪花或序列）
+INSERT INTO sys_dict (`id`, `type_code`, `name`, `value`, `sort`, `status`, `defaulted`, `remark`, `create_time`, `update_time`, `create_by`, `update_by`, `deleted`, `tenant_id`)
+VALUES
+(9001000000000000001, 'enc_space_equipment_node_kind', '建筑空间', 'BUILDING_SPACE', 10, 1, 1, '', NOW(), NOW(), 0, 0, 0, 0),
+(9001000000000000002, 'enc_space_equipment_node_kind', '用能设备', 'ENERGY_EQUIPMENT', 20, 1, 0, '', NOW(), NOW(), 0, 0, 0, 0),
+(9001000000000000003, 'enc_space_equipment_node_kind', '计量表计', 'METERING_DEVICE', 30, 1, 0, '', NOW(), NOW(), 0, 0, 0, 0);
+```
+
+### 统一返回与异常
+
+- 与 Controller 约定一致时，方法可直接返回 **`Result` / `PageResult`**；也可返回 **领域类型**（如 `Long`、`void`），由 Controller 包装统一响应。**同一模块内保持一种主风格**，避免随意混用。
+- 业务失败：**`Result.failed("…")` / `Result.judge(…)`**；需中断流程时使用与**全局异常处理**一致的业务异常类型（如平台提供的 **`BizException`**）。
+- 断言与快速失败可使用 **Hutool `Assert`** 等团队常用工具，**错误提示需可读**（避免裸 NPE）。
+
+### 事务（`@Transactional`）
+
+- **多表写、先查后改、与缓存/子 Service 强一致**的操作，在 **public** 方法上使用 **`@Transactional(rollbackFor = Exception.class)`**（推荐默认）。仅读方法**不要**随意加事务。
+- **自调用**（同类 `this.xxx()`）**不会走代理**，事务可能不生效；需拆 **独立 Bean** 或获取 **代理** 调用，避免“以为有事务实际没有”。
+- **跨 Service 调用**：他 Bean 上的 `@Transactional` 按 Spring 规则生效；避免把同一事务应覆盖的步骤拆成多个**独立事务**的 public 链，除非刻意隔离。
+
+### 校验分层
+
+- **格式、必填、长度**等以 Controller **`@Valid`** 为主；Service 做 **存在性、状态机、租户/权限相关业务规则**。
+- **集合入参**：先判空再遍历。空集合判断在**同一类/模块内统一一种**工具（如 Hutool **`CollUtil`**、MyBatis-Plus **`CollectionUtils`** 等），避免混用降低可读性。
+
+### 日志
+
+- 类上使用 **`@Slf4j`**；**`log.error("业务语义, key={}", key, e)`** 带堆栈。禁止 **`System.out`**、禁止日志打印密钥/Token。
+- 批量/定时处理中**单条失败**应记录日志并明确是 **跳过继续** 还是 **整体失败**，避免静默丢数据。
+
+### 性能与复杂度
+
+- 单方法不宜过长（建议 **≤ 100 行**），复杂流程拆 **private 方法** 或专用组件。
+- 列表类返回值：**无数据返回 `Collections.emptyList()`** 或空分页，**避免 null 列表**（与调用方约定一致）。
+- 关注 N+1：循环内避免重复查库，必要时批量查询或 JOIN（见 `database-sql-rules.mdc`）。
+
+### 关于 `JdbcTemplate`（例外场景）
+
+- **常规 CRUD、条件查询**：走 **Mapper**（见 `core-java-standards.mdc`）。
+- **极少数场景**（动态分表名 **`biz_log_{shardId}`**、元数据探测等）：若使用 **`JdbcTemplate`**，须 **参数占位符绑定**、**表名/标识符白名单**、SQL 旁 **方言与兼容性注释**。
+
+### 缓存与其它 Bean
+
+- 使用 **本地缓存 / Redis** 时，**更新/删除**数据路径须 **失效或刷新缓存**，与团队缓存策略一致。

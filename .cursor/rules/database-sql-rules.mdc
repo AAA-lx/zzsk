@@ -1,0 +1,71 @@
+---
+description: "数据库与 SQL：MyBatis XML、防注入、性能、方言与 DDL 双版本交付"
+globs:
+  - "**/mapper/**/*.xml"
+  - "**/mapper/**/*.java"
+  - "**/resources/sql/**/*.sql"
+alwaysApply: true
+---
+
+## 数据库与 SQL 规范
+
+### 适用范围
+
+- 持久化以 **MyBatis / MyBatis-Plus** 为主：**`mapper` 接口** + **`src/main/resources/mapper/*.xml`**（路径以项目约定为准）。
+- 业务 **CRUD** 优先 **Mapper**；**`JdbcTemplate` 拼接业务 SQL** 默认禁止，例外见 **`service-layer-rules.mdc`**（动态表名、元数据等须参数绑定 + 白名单 + 注释）。
+
+### Mapper 接口与 XML
+
+- **`namespace`** 必须与 Mapper 接口 **全限定名**一致；**`id`** 与接口方法名一致，参数类型清晰（单参可用 `@Param` 命名，XML 中 **`query.xxx`** 与之一致）。
+- 较复杂 SQL、动态条件、多表关联、统计类查询 **放在 XML**；简单单表可继续用 **MP Wrapper**（`LambdaQueryWrapper` 等），避免在 Java 里拼 SQL 片段字符串。
+- XML 中特殊字符按 MyBatis 转义（如 **`<` 写作 `&lt;`**），避免解析错误。
+- 对动态条件使用 **`<if>` / `<where>` / `<foreach>`**；**`foreach`** 注意 **collection 与 null**，避免生成非法 `IN ()`。
+
+### SQL 编写与习惯
+
+- **避免 `SELECT *`**：按 **`resultType` / `resultMap` / VO 字段**列出所需列，便于索引覆盖、重构与排查。
+- **更新**：优先 **只更新变更字段**（MP **`LambdaUpdateWrapper`** 或 XML 显式 `SET`），避免无意覆盖大对象或未传字段。
+- **批量**：插入/更新用 **批量 SQL 或 MP 批量能力**；禁止在业务代码 **for 循环内逐条**发远程 SQL（除非明确小批量且有注释理由）。
+- **排序**：若 `ORDER BY` 依赖用户输入，须 **白名单映射**（枚举允许列名），禁止直接拼接不可信字符串。
+
+### 防 SQL 注入
+
+- 入参绑定一律 **`#{}`** 预编译；**禁止**将用户输入拼进 SQL 字符串。
+- 仅当拼接 **表名/列名** 等标识符时可用 **`${}`**，且必须在 Java 侧 **白名单/正则**校验。
+
+### 性能与 N+1
+
+- 警惕 **N+1**：关联数据优先 **JOIN**、**IN 批量查询** 或 Service 层组批，避免循环查库。
+- **分页**：使用 MP **`Page`** 或与 XML 配套的分页插件；**`pageSize` 须有上限**（与项目 **`BasePageQuery`** / 全局配置一致，常见默认上限如 **≤ 1000**，以实际配置为准）。
+- 大数据量导出、统计走 **异步/限流/游标** 等方案；至少避免一次拉全表无限制。
+
+### 方言与可移植性（PostgreSQL / MySQL）
+
+- 若 Mapper 中需用 **某一数据库专有函数**（例如 PostgreSQL 的 **`EXTRACT(EPOCH FROM …)`** 做时间差），**运行环境若固定为该库**，允许使用，但须在 **XML 或 SQL 文件头用注释标明**「仅 PostgreSQL / 仅 MySQL」及业务意图。
+- 若同一套代码需 **MySQL 与 PostgreSQL 双跑**：
+  - 优先改写为 **两边都支持的表达式**，或
+  - 使用 MyBatis **`databaseId`** 拆 **`<select id="same" databaseId="pgsql">` / `mysql`** 两套实现，或
+  - 维护 **两份 XML/片段** 并由构建或配置切换。
+- **禁止**静默使用方言函数却不注释，避免在「另一库」环境误执行。
+
+### 实体与字段类型
+
+- **生成语句须覆盖 `BaseEntity` 全字段**：凡手写或生成的 **MyBatis XML**、**批量 DML**、**迁移/初始化 SQL** 等，只要针对继承 **`cn.zhyinfo.common.base.BaseEntity`** 的实体，**`INSERT` / `UPDATE` / `MERGE`（或等价 UPSERT）** 必须 **逐列包含该基类中声明的每一个字段**对应的 **列名与 `#{}` 参数绑定**（或与项目约定的填充策略一致，但不得在生成语句中无故缺列）；**建表 DDL** 须包含与 **`BaseEntity`** 各字段 **一一对应**的列（类型、默认值、约束与团队 DDL 模板一致）。字段名、是否自增/逻辑删除等以 **`BaseEntity` 源码** 与实体上的 **`@TableField`** 为准，生成前应对照基类逐项核对。
+- 实体若继承平台 **`BaseEntity`** 等基类，**主键、逻辑删除、审计字段、租户字段** 以基类和 MP 全局配置为准；新建表字段与 Java 类型建议：
+  - 时间：**`LocalDateTime`**（新代码避免默认使用 `java.util.Date`）
+  - 金额/精确小数：**`BigDecimal`**
+  - 主键/外键 ID：**`Long`**
+- 表名通过 **`@TableName`** 等与 MP 一致；逻辑删除、字段填充使用项目约定的 **`@TableLogic`、`@TableField(fill = …)`** 等。
+- **敏感字段**不落日志；对外 VO 使用平台提供的 **脱敏、`@JsonIgnore`** 等能力。
+
+### DDL 与数据脚本交付
+
+- **新建表、字段变更、索引/约束** 必须提交脚本到仓库约定的 **`sql/`** 目录（常见 **`src/main/resources/sql/`**）。
+- **同时提供 MySQL 版与 PostgreSQL 版**（文件名建议区分，如 **`feature_xxx_mysql.sql`**、**`feature_xxx_pgsql.sql`**），**语义对齐**；文件头注释写明：
+  - **目的、依赖对象、建议执行顺序**
+  - **是否可重复执行**（`IF NOT EXISTS` / 幂等迁移策略）
+  - PostgreSQL 可对表列使用 **`COMMENT ON`** 等注释（按团队 DDL 风格）
+
+### 与其它规则的关系
+
+- **字典翻译、Feign、分层** 不在本文件展开；**SQL 变更**与 **Entity/VO** 变更需同步，避免线上结构漂移。

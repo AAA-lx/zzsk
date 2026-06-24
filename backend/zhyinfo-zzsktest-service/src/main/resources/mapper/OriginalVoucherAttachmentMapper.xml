@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.zhyinfo.mapper.OriginalVoucherAttachmentMapper">
+
+    <!-- 仅 PostgreSQL：动态条件分页 -->
+    <select id="selectVoucherPage" resultType="cn.zhyinfo.model.vo.OriginalVoucherAttachmentVO">
+        select
+            id,
+            category_id as categoryId,
+            file_name as fileName,
+            belong_month as belongMonth,
+            uploader_name as uploaderName,
+            upload_time as uploadTime,
+            remark,
+            attachment_json as attachmentJson
+        from original_voucher_attachment
+        <where>
+            <if test="query.categoryId != null">
+                and category_id = #{query.categoryId}
+            </if>
+            <if test="query.fileName != null and query.fileName != ''">
+                and file_name like concat('%', #{query.fileName}, '%')
+            </if>
+            <if test="query.belongMonthStart != null and query.belongMonthStart != ''">
+                and belong_month &gt;= #{query.belongMonthStart}
+            </if>
+            <if test="query.belongMonthEnd != null and query.belongMonthEnd != ''">
+                and belong_month &lt;= #{query.belongMonthEnd}
+            </if>
+        </where>
+        order by upload_time desc, id desc
+    </select>
+</mapper>

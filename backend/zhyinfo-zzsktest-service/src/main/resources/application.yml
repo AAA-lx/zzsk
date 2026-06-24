@@ -1,0 +1,5 @@
+# 本地/默认补充配置（数据源等仍以 Nacos 为准）
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true

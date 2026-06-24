@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: zhyinfo-zzsktest
+  main:
+    allow-bean-definition-overriding: true
+  profiles:
+    active: dev
+  cloud:
+    nacos:
+      # 配置中心
+      config:
+        server-addr: 192.168.10.160:8848
+        file-extension: yaml
+        namespace: 3b4fb10c-bc5c-49a5-a750-f2e34b155e33
+        # 用于共享的配置文件
+        shared-configs:
+          - dataId: zhyinfo-common.yaml
+            group: DEFAULT_GROUP
+            refresh: true
+      # 注册中心
+      discovery:
+        server-addr: 192.168.10.160:8848
+        namespace: 3b4fb10c-bc5c-49a5-a750-f2e34b155e33
+      username: nacos
+      password: cn.zhyinfo

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.zhyinfo.mapper.EngineeringSafetyAppraisalMapper">
+
+    <!-- 仅 PostgreSQL / MySQL 通用写法 -->
+    <select id="selectAppraisalPage" resultType="cn.zhyinfo.model.vo.EngineeringSafetyAppraisalVO">
+        select
+            id,
+            building_name as buildingName,
+            building_type as buildingType,
+            commission_date as commissionDate,
+            appraisal_date as appraisalDate,
+            appraisal_org as appraisalOrg,
+            conclusion,
+            rating_grade as ratingGrade,
+            next_appraisal_date as nextAppraisalDate,
+            is_current as isCurrent,
+            remark,
+            attachment_json as attachmentJson,
+            create_time as createTime
+        from engineering_safety_appraisal
+        <where>
+            <if test="query.buildingName != null and query.buildingName != ''">
+                and building_name like concat('%', #{query.buildingName}, '%')
+            </if>
+            <if test="query.ratingGrade != null and query.ratingGrade != ''">
+                and rating_grade = #{query.ratingGrade}
+            </if>
+            <if test="query.appraisalDateStart != null">
+                and appraisal_date &gt;= #{query.appraisalDateStart}
+            </if>
+            <if test="query.appraisalDateEnd != null">
+                and appraisal_date &lt;= #{query.appraisalDateEnd}
+            </if>
+            <if test="query.isCurrent != null">
+                and is_current = #{query.isCurrent}
+            </if>
+        </where>
+        order by appraisal_date desc, id desc
+    </select>
+</mapper>

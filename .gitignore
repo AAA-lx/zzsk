@@ -1,0 +1,8 @@
+backend/.idea/*
+backend/logs/*
+backend/zhyinfo-zzsktest-fegin/target/*
+backend/zhyinfo-zzsktest-service/target/*
+.idea/*
+.vscode/*
+.idea/compiler.xml
+.idea/compiler.xml
